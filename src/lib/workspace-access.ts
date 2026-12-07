@@ -14,6 +14,7 @@ export function canAccessSidebarCategory(user: WorkspaceUser | null | undefined,
   const role = (user?.role || '').toUpperCase();
   const department = typeof user?.department === 'string' ? user.department : user?.department?.name || '';
   const engineer = role === 'ENGINEERING' || /engineering|software|tech|developer|dev/i.test(department);
+  if (category === 'team' && role === 'CTO') return false;
   if (category === 'team' && engineer && !['CEO', 'CTO', 'MANAGER'].includes(role)) return false;
   return true;
 }
