@@ -16,6 +16,10 @@ import { AuthProvider } from './src/lib/auth';
 import Dashboard from './src/pages/Dashboard';
 import DashboardLayout from './src/layouts/DashboardLayout';
 import { dismissHeaderItems, loadHeaderDismissals } from './src/lib/header-dismissals';
+import DocumentLibrary from './src/pages/DocumentLibrary';
+import EngineeringWorkspace from './src/pages/EngineeringWorkspace';
+import { ApiError, apiRequest } from './src/lib/api/core';
+import { ConnectionError } from './src/lib/api/connection-error';
 
 const data = emptyFinanceDashboard();
 data.banking = [{ name: 'Company bank', bank: 'Bank', accountNo: '123', balance: '1500', currency: 'XAF' }, { name: 'USD bank', balance: '50', currency: 'USD' }];
@@ -49,6 +53,23 @@ for (const department of ['Finance', { name: 'Finance' }, null]) {
 }
 console.log('PASS: accountant login profiles route through the actual dashboard and sidebar for current and older sessions.');
 
+const cto = { id: 'cto', email: 'cto@example.test', fullName: 'CTO', role: 'CTO', department: 'Engineering' };
+Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: key => key === 'enako_user' ? JSON.stringify(cto) : null } });
+const ctoHtml = renderToString(<AuthProvider><MemoryRouter initialEntries={['/app/dashboard']}>
+  <Routes><Route path="/app" element={<DashboardLayout />}><Route path="dashboard" element={<Dashboard />} /></Route></Routes>
+</MemoryRouter></AuthProvider>);
+for (const label of ['Finance', 'Operations', 'Messages', 'Websites', 'Engineering', 'Docs', 'Security']) {
+  assert.ok(ctoHtml.includes('title="' + label + '"'), 'CTO sidebar missing ' + label);
+}
+assert.ok(ctoHtml.includes('Passwords and Keys'));
+assert.ok(!ctoHtml.includes('title="Human Resources"'));
+const engineeringHtml = renderToString(<EngineeringWorkspace section="systems" />);
+assert.ok(engineeringHtml.includes('Systems &amp; Deployments'));
+assert.ok(engineeringHtml.includes('Add system'));
+const libraryHtml = renderToString(<AuthProvider><MemoryRouter><DocumentLibrary /></MemoryRouter></AuthProvider>);
+assert.ok(libraryHtml.includes('Write a document'));
+assert.ok(libraryHtml.includes('Upload a file'));
+
 const ctoProfile = { id: 'cto-profile', email: 'cto@example.test', fullName: 'CTO', role: 'CTO', title: 'Field Marketing' };
 Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: key => key === 'enako_user' ? JSON.stringify(ctoProfile) : null } });
 const ctoFinance = renderToString(<AuthProvider><MemoryRouter initialEntries={['/app/subscriptions']}>
@@ -77,6 +98,29 @@ boundary.state = WorkspaceErrorBoundary.getDerivedStateFromError();
 const fallback = renderToString(boundary.render());
 assert.ok(fallback.includes('Reload page')); assert.ok(fallback.includes('role="alert"'));
 console.log('PASS: unexpected render errors have a visible recovery screen.');
+
+async function testConnectionFailures() {
+  const session = new Map([['enako_access_token', 'access'], ['enako_refresh_token', 'refresh']]);
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: key => session.get(key), removeItem: key => session.delete(key),
+  } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  await assert.rejects(apiRequest('/employees'), error => error instanceof ConnectionError && error.message.includes('You’re offline'));
+
+  navigator.onLine = true;
+  globalThis.fetch = async url => {
+    if (url.endsWith('/auth/refresh')) throw new TypeError('Failed to fetch');
+    return new Response(null, { status: 401 });
+  };
+  await assert.rejects(apiRequest('/employees'), error => error instanceof ConnectionError && error.message.includes('Check your internet connection'));
+  assert.equal(session.get('enako_refresh_token'), 'refresh');
+
+  globalThis.fetch = async () => new Response(JSON.stringify({ message: 'Service unavailable' }), { status: 503 });
+  await assert.rejects(apiRequest('/employees'), error => error instanceof ApiError && error.status === 503 && error.message === 'Service unavailable');
+  console.log('PASS: offline requests show connection guidance, interrupted refresh preserves the session, and HTTP errors retain their message.');
+}
+testConnectionFailures().catch(error => { console.error(error); process.exitCode = 1; });
 `;
 const result = await build({ stdin: { contents: source, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external', jsx: 'automatic', define: { 'import.meta.env': '{}' } });
 const filename = path.join(process.cwd(), 'finance-dashboard-test.cjs');
